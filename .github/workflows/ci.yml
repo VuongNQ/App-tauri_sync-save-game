@@ -22,6 +22,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -p test_release_metadata.py
+      - run: node --test tests/sync-diagnostics.test.mjs
       - run: npm run test:auth
       - run: npm run lint
       - run: npm run build
@@ -54,6 +59,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exercise release bump in the CI checkout
+        shell: pwsh
+        run: |
+          $current = [version](Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          ./scripts/set-release-version.ps1 -Version "$($current.Major).$($current.Minor).$($current.Build + 1)"
 
   firestore-rules:
     runs-on: ubuntu-latest

@@ -72,6 +72,8 @@ manifest. Save-path ordering/labels must remain stable after migration.
 
 See [account security and activation](docs/account-security.md) and [save safety and rollout](docs/save-safety.md) for recovery locations, upgrade behavior, validation and the remaining account, cross-device and handheld-platform roadmap.
 
+For a release candidate, use the [Windows PC and handheld acceptance checklist](docs/production-acceptance.md) to record device results and recovery diagnostics.
+
 ## Play Shortcuts
 
 Each game page can put a Steam-style shortcut on the Desktop (or copy a `syncsave://launch/<gameId>` link). Opening it syncs saves first and then starts the game; conflicts and offline cases stop and ask. See [play shortcuts](docs/play-shortcuts.md).
