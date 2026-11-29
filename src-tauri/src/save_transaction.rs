@@ -25,6 +25,9 @@ struct Record {
 }
 #[derive(Serialize, Deserialize)]
 struct Journal {
+    /// Older journals did not distinguish preparation from a partial apply.
+    #[serde(default)]
+    prepared_only: bool,
     committed: bool,
     records: Vec<Record>,
 }
@@ -76,7 +79,7 @@ pub fn recover(dir: &Path) -> Result<(), String> {
     };
     let journal: Journal = serde_json::from_slice(&bytes)
         .map_err(|e| format!("Damaged recovery journal; no saves changed: {e}"))?;
-    if journal.committed {
+    if journal.prepared_only || journal.committed {
         return archive(dir);
     }
     // Validate every target and backup before changing any target.
@@ -118,6 +121,7 @@ pub fn prepare(dir: &Path, changes: &[Change]) -> Result<(), String> {
     }
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut journal = Journal {
+        prepared_only: true,
         committed: false,
         records: Vec::new(),
     };
@@ -159,14 +163,19 @@ pub fn apply(dir: &Path) -> Result<(), String> {
     let mut journal: Journal =
         serde_json::from_slice(&fs::read(dir.join("journal.json")).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-    let result = (|| {
-        // A game may have been started externally during the network transfer.
-        for record in &journal.records {
-            let target = safe_files::safe_join(&record.root, &record.relative)?;
-            if digest(&target)? != record.before {
-                return Err(format!("Save changed before commit: {}", target.display()));
-            }
+    // This check must run while recovery still knows that no local write began.
+    if !journal.prepared_only || journal.committed {
+        return Err("Incomplete save transaction must be recovered before applying".into());
+    }
+    for record in &journal.records {
+        let target = safe_files::safe_join(&record.root, &record.relative)?;
+        if digest(&target)? != record.before {
+            return Err(format!("Save changed before commit: {}", target.display()));
         }
+    }
+    journal.prepared_only = false;
+    persist(dir, &journal)?;
+    let result = (|| {
         for (i, record) in journal.records.iter().enumerate() {
             let target = safe_files::safe_join(&record.root, &record.relative)?;
             if digest(&target)? != record.before {
@@ -223,6 +232,46 @@ mod tests {
             source: source.map(PathBuf::from),
         }
     }
+    fn simulate_interrupted_apply(pending: &Path, legacy: bool) {
+        let path = pending.join("journal.json");
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        if legacy {
+            data.as_object_mut().unwrap().remove("prepared_only");
+        } else {
+            data["prepared_only"] = serde_json::Value::Bool(false);
+        }
+        fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn abandoned_preparation_preserves_independent_game_save_and_deletion() {
+        let t = Temp::new();
+        let root = &t.0;
+        fs::write(root.join("slot"), b"old").unwrap();
+        fs::write(root.join("obsolete"), b"original").unwrap();
+        fs::write(root.join("new"), b"new").unwrap();
+        let pending = root.join("pending");
+        prepare(
+            &pending,
+            &[
+                change(root, "slot", Some(&root.join("new"))),
+                change(root, "obsolete", None),
+                change(root, "baseline", Some(&root.join("new"))),
+            ],
+        )
+        .unwrap();
+        // The game independently makes the planned changes while publication is pending.
+        fs::write(root.join("slot"), b"new").unwrap();
+        fs::remove_file(root.join("obsolete")).unwrap();
+        assert!(apply(&pending).is_err());
+        recover(&pending).unwrap();
+        assert_eq!(fs::read(root.join("slot")).unwrap(), b"new");
+        assert!(!root.join("obsolete").exists());
+        assert!(!root.join("baseline").exists());
+        assert!(!pending.exists());
+    }
+
     #[test]
     fn multiple_paths_and_baseline_commit_together() {
         let t = Temp::new();
@@ -266,6 +315,7 @@ mod tests {
             ],
         )
         .unwrap();
+        simulate_interrupted_apply(&pending, true);
         copy_durable(&pending.join("after-0"), &root.join("old")).unwrap();
         copy_durable(&pending.join("after-1"), &root.join("baseline")).unwrap();
         recover(&pending).unwrap();
@@ -280,6 +330,7 @@ mod tests {
         fs::write(root.join("new"), b"new").unwrap();
         let pending = root.join("pending");
         prepare(&pending, &[change(root, "old", Some(&root.join("new")))]).unwrap();
+        simulate_interrupted_apply(&pending, false);
         fs::write(root.join("old"), b"played-after-crash").unwrap();
         assert!(recover(&pending).is_err());
         assert_eq!(fs::read(root.join("old")).unwrap(), b"played-after-crash");

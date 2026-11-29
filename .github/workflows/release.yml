@@ -33,6 +33,15 @@ jobs:
           node-version: "lts/*"
           cache: "npm"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate release versions and Firestore target
+        run: python scripts/release_metadata.py --check-database
+        env:
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID }}
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -42,7 +51,7 @@ jobs:
           workspaces: ./src-tauri -> target
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm ci
 
       - name: Compute next patch version
         id: version
@@ -75,13 +84,7 @@ jobs:
         run: |
           $version = "${{ steps.version.outputs.NEXT_VERSION }}"
 
-          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $conf.version = $version
-          $conf | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.conf.json
-
-          $cargo = Get-Content src-tauri/Cargo.toml
-          $cargo = $cargo -replace '^version = ".*"$', "version = `"$version`""
-          $cargo | Set-Content src-tauri/Cargo.toml
+          ./scripts/set-release-version.ps1 -Version $version
 
       - name: Validate account security configuration
         shell: pwsh
@@ -125,13 +128,13 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $repo = "VuongNQ/App-tauri_sync-save-game"
           $targetDir = "src-tauri/target"
-          $bundleRoot = "$targetDir/release/bundle"
+          $bundleRoot = "$targetDir/${{ matrix.rust_target }}/release/bundle"
 
           Write-Host "Searching for .sig files under $bundleRoot ..."
           Get-ChildItem $bundleRoot -Recurse | ForEach-Object { Write-Host "  $($_.FullName)" }
 
           Write-Host "--- All *.sig files found ---"
-          $allSig = Get-ChildItem $targetDir -Recurse | Where-Object { $_.Name -like "*.sig" }
+          $allSig = Get-ChildItem $bundleRoot -Recurse | Where-Object { $_.Name -like "*.sig" }
           if ($allSig) {
             $allSig | ForEach-Object { Write-Host "  [sig] $($_.FullName)" }
           } else {
@@ -140,12 +143,12 @@ jobs:
           Write-Host "-----------------------------"
 
           # Prefer NSIS (*-setup.exe.sig), fall back to MSI (*.msi.sig) — Tauri v2 artifact names
-          $sigFile = Get-ChildItem -Path $targetDir -Recurse | Where-Object { 
+          $sigFile = Get-ChildItem -Path $bundleRoot -Recurse | Where-Object {
               $_.Name -like "*-setup.exe.sig"
           } | Select-Object -First 1
 
           if (-not $sigFile) {
-            $sigFile = Get-ChildItem -Path $targetDir -Recurse | Where-Object {
+            $sigFile = Get-ChildItem -Path $bundleRoot -Recurse | Where-Object {
               $_.Name -like "*.msi.sig"
             } | Select-Object -First 1
           }
@@ -195,24 +198,23 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git checkout main
-          git pull --ff-only origin main
-
-          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $conf.version = $version
-          $conf | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.conf.json
-
-          $cargo = Get-Content src-tauri/Cargo.toml
-          $cargo = $cargo -replace '^version = ".*"$', "version = `"$version`""
-          $cargo | Set-Content src-tauri/Cargo.toml
-
-          # Refresh the workspace package version while keeping dependency versions pinned.
-          cargo update --workspace --manifest-path src-tauri/Cargo.toml
+          # Build-time edits are disposable in this tag checkout.
+          git restore -- package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+          git fetch origin main
+          git checkout -B main origin/main
+          $current = "${{ steps.version.outputs.CURRENT_VERSION }}"
+          python scripts/release_metadata.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $mainVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($mainVersion -eq $version) { exit 0 }
+          if ($mainVersion -ne $current) { throw "main has moved to version $mainVersion" }
 
-          git add src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+          ./scripts/set-release-version.ps1 -Version $version
 
-          if (git diff --cached --quiet) {
+          git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
             Write-Host "No version changes to persist."
             exit 0
           }

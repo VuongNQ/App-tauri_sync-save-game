@@ -87,8 +87,10 @@ The storage directory is:
   recovery-*/after-N
 ```
 
-Before the next operation, an incomplete transaction restores previous saves
-AND baseline. The journal records each target root/relative path and before/after
+On restart, a journal marked as prepared only is archived without writing to
+live files or the baseline. Once local application begins, an incomplete
+transaction rolls back previous saves and the baseline together. Earlier journal
+formats retain their existing rollback behavior. The journal records each target root/relative path and before/after
 hash. If a file was edited after interruption, recovery stops and keeps every
 copy for manual review rather than overwriting that progress. Completed and
 rolled-back journals are retained as `recovery-*` directories. Close the game

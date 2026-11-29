@@ -116,6 +116,8 @@ that `users/<googleId>/syncMeta/v2-...` updated in `savegame`, not `(default)`.
 
 ## Rollback
 
+The release preflight requires a Rules target in `firebase.json` for the selected database. For a rollback to `(default)`, restore its entry pointing to `security/firestore.rules`, verify its deployed Rules, and then build with the database variable unset.
+
 Path A: delete the `FIRESTORE_DATABASE_ID` variable and release again; the app
 goes back to `(default)`. Anything written to `savegame` meanwhile is not in
 `(default)` unless you export/import it back.

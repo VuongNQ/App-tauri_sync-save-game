@@ -101,24 +101,43 @@ async function restManifest(owner, identity, condition, value, database = '(defa
   const body = await response.json();
   return {status:response.status,body,updateTime:body.writeResults?.[0]?.updateTime};
 }
-test('REST first-sync race has exactly one create winner',async()=>{
-  const results = await Promise.all([restManifest(A,A,{exists:false},'pc'),restManifest(A,A,{exists:false},'handheld')]);
-  assert.equal(results.filter(r=>r.status===200).length,1,JSON.stringify(results));
-  assert.equal(results.filter(r=>r.body.error?.status==='FAILED_PRECONDITION' || r.body.error?.status==='ALREADY_EXISTS').length,1);
-});
-test('REST stale updateTime cannot overwrite another device publication',async()=>{
-  const initial = await restManifest(A,A,{exists:false},'baseline');
-  assert.equal(initial.status,200);
-  assert.equal(typeof initial.updateTime,'string');
-  const condition = {updateTime:initial.updateTime};
-  const results = await Promise.all([restManifest(A,A,condition,'pc-progress'),restManifest(A,A,condition,'handheld-progress')]);
-  assert.equal(results.filter(r=>r.status===200).length,1,JSON.stringify(results));
-  assert.equal(results.filter(r=>r.body.error?.status==='FAILED_PRECONDITION').length,1);
-});
-test('REST versioned manifests remain account-isolated',async()=>{
-  assert.equal((await restManifest(B,A,{exists:false},'forged')).status,403);
-});
-test('REST named database enforces the same owner rules',async()=>{
-  assert.equal((await restManifest(A,A,{exists:false},'named','savegame')).status,200);
-  assert.equal((await restManifest(B,A,{exists:false},'forged','savegame')).status,403);
-});
+// clearFirestore() resets only (default). A named database keeps documents
+// between tests and reruns of the suite against the same emulator.
+async function clearNamedDatabase() {
+  const response = await fetch(
+    'http://127.0.0.1:8080/emulator/v1/projects/demo-save-game-sync/databases/savegame/documents',
+    {method: 'DELETE'},
+  );
+  assert.equal(response.status, 200, await response.text());
+}
+
+for (const database of ['(default)', 'savegame']) {
+  test(`REST first-sync race has exactly one create winner in ${database}`, async () => {
+    if (database === 'savegame') await clearNamedDatabase();
+    const results = await Promise.all([
+      restManifest(A, A, {exists: false}, 'pc', database),
+      restManifest(A, A, {exists: false}, 'handheld', database),
+    ]);
+    assert.equal(results.filter(r => r.status === 200).length, 1, JSON.stringify(results));
+    assert.equal(results.filter(r => ['FAILED_PRECONDITION', 'ALREADY_EXISTS'].includes(r.body.error?.status)).length, 1);
+  });
+
+  test(`REST stale updateTime cannot overwrite another device publication in ${database}`, async () => {
+    if (database === 'savegame') await clearNamedDatabase();
+    const initial = await restManifest(A, A, {exists: false}, 'baseline', database);
+    assert.equal(initial.status, 200, JSON.stringify(initial));
+    assert.equal(typeof initial.updateTime, 'string');
+    const condition = {updateTime: initial.updateTime};
+    const results = await Promise.all([
+      restManifest(A, A, condition, 'pc-progress', database),
+      restManifest(A, A, condition, 'handheld-progress', database),
+    ]);
+    assert.equal(results.filter(r => r.status === 200).length, 1, JSON.stringify(results));
+    assert.equal(results.filter(r => r.body.error?.status === 'FAILED_PRECONDITION').length, 1);
+  });
+
+  test(`REST versioned manifests remain account-isolated in ${database}`, async () => {
+    if (database === 'savegame') await clearNamedDatabase();
+    assert.equal((await restManifest(B, A, {exists: false}, 'forged', database)).status, 403);
+  });
+}
