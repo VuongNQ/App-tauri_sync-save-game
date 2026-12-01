@@ -131,7 +131,7 @@ appDataFolder/
 
 - Uses `tauri-plugin-google-auth` — browser-based OAuth with no local HTTP server.
 - Scopes: `openid`, `email`, `profile`, `drive.file`, `drive.appdata`. Firestore uses a separate Firebase Authentication ID token and deployed Security Rules.
-- `CLIENT_ID`, `CLIENT_SECRET`, and `GOOGLE_CLOUD_PROJECT_ID` are compiled into the Rust binary via `option_env!()` — never stored in frontend code.
+- `CLIENT_ID`, `CLIENT_SECRET`, `FIREBASE_PROJECT_ID`, and the legacy `GOOGLE_CLOUD_PROJECT_ID` are compiled into the Rust binary via `option_env!()` — never stored in frontend code.
 - Tokens are persisted in a Windows-user-protected DPAPI session file. Legacy plaintext credentials migrate after a verified protected write. See [account security](docs/account-security.md).
 
 > Before releasing the account-security update, complete the Firebase Auth, Rules and IAM activation steps in [account security](docs/account-security.md).
@@ -198,11 +198,13 @@ Before running the app locally you must configure a Google Cloud project with th
    GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
    GOOGLE_CLIENT_SECRET=your-client-secret
    GOOGLE_CLOUD_PROJECT_ID=your-gcp-project-id
-   FIREBASE_WEB_API_KEY=the-same-project-firebase-web-api-key
+   FIREBASE_PROJECT_ID=app-sync-save
+   FIREBASE_WEB_API_KEY=target-project-firebase-web-api-key
+   FIRESTORE_DATABASE_ID=(default)
    ```
    These are injected at compile time via `option_env!()` in `build.rs` and are **never** exposed to the frontend directly.
 
-> For CI/CD, add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CLOUD_PROJECT_ID`, and `FIREBASE_WEB_API_KEY` as GitHub repository secrets instead of using `.env`.
+> For CI/CD, keep Google OAuth credentials and `FIREBASE_WEB_API_KEY` as repository secrets. Set repository variables `FIREBASE_PROJECT_ID=app-sync-save` and `FIRESTORE_DATABASE_ID=(default)`. The legacy `GOOGLE_CLOUD_PROJECT_ID` is only a fallback when `FIREBASE_PROJECT_ID` is unset.
 
 ---
 
@@ -241,6 +243,8 @@ Releases are published automatically via GitHub Actions when a `release-prod-*` 
 3. Publishes a GitHub Release using that tag, with `latest.json` for the in-app updater.
 
 Required repository secrets: `GITHUB_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CLOUD_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+Required repository variables: `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID`. The Firebase API key must belong to `FIREBASE_PROJECT_ID`; the Google Desktop OAuth client may remain in the original project after validating target provider acceptance.
 
 ### Generating the Signing Key
 

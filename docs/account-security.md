@@ -85,6 +85,12 @@ Google plugin is asked to sign out; a busy backend does not clear plugin state.
 
 ## Activation on the real project (not performed by this PR)
 
+For the Firebase-only move to `app-sync-save/(default)`, follow the
+[project migration runbook](firebase-migration.md) instead of the original
+same-project activation steps below. `FIREBASE_PROJECT_ID` selects Firebase
+independently of the existing Google Desktop OAuth client. The old variable
+`GOOGLE_CLOUD_PROJECT_ID` is retained only as a compatibility fallback.
+
 1. Identify the existing `GOOGLE_CLOUD_PROJECT_ID` used by this repo's releases.
    Enable Firebase Authentication/Google sign-in on **that same project**. Confirm
    the desktop OAuth client is accepted by the provider configuration.
