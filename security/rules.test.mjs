@@ -141,3 +141,37 @@ for (const database of ['(default)', 'savegame']) {
     assert.equal((await restManifest(B, A, {exists: false}, 'forged', database)).status, 403);
   });
 }
+
+test('migration freeze blocks source reads/writes without freezing target default database',async()=>{
+  const frozen=await readFile(new URL('./firestore-frozen.rules',import.meta.url),'utf8');
+  const response=await fetch('http://127.0.0.1:8080/emulator/v1/projects/demo-save-game-sync/databases/savegame:securityRules',{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules:{files:[{content:frozen}]}}),
+  });
+  assert.equal(response.status,200,await response.text());
+  assert.equal((await restManifest(A,A,{exists:false},'blocked','savegame')).status,403);
+  const headers={Authorization:`Bearer ${restToken(A)}`};
+  const read=await fetch(`http://127.0.0.1:8080/v1/projects/demo-save-game-sync/databases/savegame/documents/users/${A}/syncMeta/v2-test`,{headers});
+  assert.equal(read.status,403);
+  // This test's normal beforeEach seeds the target default database.
+  await assertSucceeds(getDoc(doc(db(A),`users/${A}/games/game-a`)));
+  await assertSucceeds(updateDoc(doc(db(A),`users/${A}/games/game-a`),{totalPlayTimeSeconds:11}));
+});
+
+test('migration REST scanner reads typed fields below a missing parent against emulator',async()=>{
+  const {scanDatabase}=await import('./migration-core.mjs');
+  const target={project:'demo-save-game-sync',database:'(default)'};
+  const base=`projects/${target.project}/databases/${target.database}/documents`;
+  const typed={big:{integerValue:'9223372036854775807'},bytes:{bytesValue:'AAE='},stamp:{timestampValue:'2026-12-01T00:00:00.123456Z'},empty:{mapValue:{}}};
+  const created=await fetch(`http://127.0.0.1:8080/v1/${base}:commit`,{method:'POST',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`${base}/users/${A}/devices/typed`,fields:typed},currentDocument:{exists:false}}]})});
+  assert.equal(created.status,200,await created.text());
+  const result=await scanDatabase(target,async(t,resource,method='GET',body)=>{
+    const response=await fetch(`http://127.0.0.1:8080/v1/${resource}`,{method,headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+    assert.equal(response.status,200,await response.clone().text());return response.json();
+  });
+  assert.ok(result.googleIds.includes(A));
+  assert.ok(!result.documents.some(d=>d.path===`users/${A}`));
+  const fields=result.documents.find(d=>d.path===`users/${A}/devices/typed`).fields;
+  assert.equal(fields.big.integerValue,typed.big.integerValue);
+  assert.equal(fields.stamp.timestampValue,typed.stamp.timestampValue);
+  assert.equal(fields.bytes.bytesValue,typed.bytes.bytesValue);
+});

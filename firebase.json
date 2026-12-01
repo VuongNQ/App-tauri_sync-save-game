@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "savegame",
+      "database": "(default)",
       "rules": "security/firestore.rules"
     }
   ],

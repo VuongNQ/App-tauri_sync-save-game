@@ -1,0 +1,5 @@
+{
+  "firestore": [
+    {"database": "savegame", "rules": "security/firestore-frozen.rules"}
+  ]
+}

@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+#[path = "../../src-tauri/src/firebase_config.rs"]
+mod firebase_config;
 // Compile the production primitives directly, without Tauri/GTK or live credentials.
 #[path = "../../src-tauri/src/auth_identity.rs"]
 mod auth_identity;

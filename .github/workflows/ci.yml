@@ -83,7 +83,8 @@ jobs:
           java-version: 21
       - run: npm ci --prefix security
       - run: npm test --prefix security
-      - run: node --test security/admin-policy.test.mjs
+      - run: node --test security/admin-policy.test.mjs security/migration-core.test.mjs
+      - run: node --check security/migrate-firebase.mjs
 
   account-core:
     strategy:

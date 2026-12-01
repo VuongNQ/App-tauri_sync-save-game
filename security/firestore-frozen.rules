@@ -1,0 +1,7 @@
+// Migration freeze for apps-491909/savegame ONLY. Admin/IAM bypasses Rules.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} { allow read, write: if false; }
+  }
+}

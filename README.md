@@ -88,6 +88,13 @@ Each game page can put a Steam-style shortcut on the Desktop (or copy a `syncsav
 
 ---
 
+## Firebase project migration
+
+See [Firebase-only migration](docs/firebase-migration.md) for moving
+`apps-491909/savegame` to `app-sync-save/(default)` on Spark while keeping
+Google OAuth and Drive unchanged. New builds use `FIREBASE_PROJECT_ID` for
+Auth/Firestore, independently of the legacy `GOOGLE_CLOUD_PROJECT_ID`.
+
 ## Cloud Storage
 
 ### Firestore (Game Library & Settings)
