@@ -10,7 +10,9 @@ export function migrationDiagnostic(error, context = {}) {
   let reason = 'UNCLASSIFIED';
   let hint = 'Check inputs, credential permissions and network connectivity; see docs/firebase-migration.md.';
   if (code === 'ENOENT') {
-    reason = 'LOCAL_FILE_MISSING'; hint = `Check --snapshot and the real local JSON path supplied to ${key} or GOOGLE_APPLICATION_CREDENTIALS.`;
+    reason = 'LOCAL_FILE_MISSING'; hint = stage === 'snapshot-read'
+      ? 'Snapshot file is missing. Export must finish successfully before auth/data/verify; check the exact --snapshot filename.'
+      : `Check the real local JSON path supplied to ${key} or GOOGLE_APPLICATION_CREDENTIALS.`;
   } else if (code === 'EEXIST') {
     reason = 'SNAPSHOT_EXISTS'; hint = 'Snapshot already exists. Use a new backup filename; do not overwrite a final backup.';
   } else if (/quota[_ -]?project|end.user.credentials|gcloud OAuth client|CREDENTIALS_MISSING/.test(raw)) {
@@ -24,7 +26,7 @@ export function migrationDiagnostic(error, context = {}) {
   } else if (code === 'auth/internal-error' || code === 'app/invalid-credential') {
     reason = 'AUTH_CREDENTIAL_OR_SERVICE_ERROR'; hint = `This code alone does not identify the cause. If using gcloud user ADC, retry with a service-account JSON for ${project} via ${key}. Otherwise check Auth initialization, Identity Toolkit API and IAM.`;
   } else if (code === 'auth/user-not-found') {
-    reason = 'SOURCE_AUTH_USER_MISSING'; hint = 'A Firestore Google owner has no matching source Auth account. Review identity mapping; do not skip the account.';
+    reason = 'SOURCE_AUTH_USER_MISSING'; hint = 'A Firestore Google owner has no matching source Auth account. Run audit --source-key SOURCE_JSON to identify missing or mismatched owners; no snapshot was produced. Do not skip accounts.';
   } else if (/checksum|Snapshot target mismatch/.test(raw)) {
     reason = 'SNAPSHOT_INVALID'; hint = 'Snapshot checksum or migration target does not match. Use the original unmodified snapshot.';
   } else if (/source-frozen|frozen-source/.test(raw)) {

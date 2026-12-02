@@ -205,3 +205,47 @@ quota project configuration as well:
 https://cloud.google.com/docs/authentication/troubleshoot-adc.
 Changing the gcloud active project or logging into the Firebase CLI alone does
 not fix unsupported Auth ADC credentials.
+
+
+## Export fails with `SOURCE_AUTH_USER_MISSING`
+
+Source Firestore can contain legacy Google-owner namespaces that have no Google
+provider record in source Firebase Auth. This can reflect data from before Auth
+activation, a deleted account, an incorrect Firebase-UID namespace or stale
+profile/role records. A missing user is not a credential error, and a successful
+Auth preflight does not prove that every Firestore owner exists in Auth.
+
+Diagnose without writing anything or creating a migration snapshot:
+
+```sh
+node security/migrate-firebase.mjs audit --source-key "$SOURCE_KEY"
+```
+
+`audit` only accesses the source. It reports each owner ID, owning collections,
+document/game counts, and one of these identity findings:
+
+| authStatus | Meaning |
+| --- | --- |
+| matched-google-provider | Source Auth has the same Google provider ID. |
+| missing-source-auth | No matching Google identity, Firebase UID or profile-email account was found. |
+| owner-is-firebase-uid | The Firestore owner exists as a Firebase UID, which is not proof of Google ownership. |
+| profile-email-account-found | A profile-email account exists, but the legacy Google provider lookup failed. Email is a diagnostic clue only. |
+
+The report omits emails, tokens and document contents. `readyToExport: false`
+and exit code 2 mean review is needed. Audit never creates users, renames paths,
+remaps providers, deletes records or excludes unmatched owners. IAM/API errors
+remain errors rather than being converted into missing-user findings.
+
+Review the reported namespaces before changing anything. For a real legacy user,
+verify the Google identity through actual sign-in/Google provider evidence before
+restoring an Auth record; do not manufacture provider identities from email.
+Stale roles/profiles and mismatched namespaces need their own reviewed repair.
+Do not delete game data or use a blanket skip-missing-users switch to get past it.
+Keep source and target devices stopped if the final cutover has already begun.
+
+After repair, rerun audit, then export to a new snapshot filename. Only after
+export succeeds should `auth`, `data` and `verify` use that same filename. Export
+writes its snapshot only after all source owners resolve, so a failed export
+normally leaves no snapshot. `ENOENT` at `stage: snapshot-read` is therefore a
+consequence of the failed export, not a missing target key. A successful rehearsal
+snapshot is still not a final frozen snapshot for `--write`.
