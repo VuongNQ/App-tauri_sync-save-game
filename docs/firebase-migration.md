@@ -34,10 +34,15 @@ client, or alter its `(default)` database: other apps share this project.
    import/read. Restrict credentials and remove temporary access afterward.
    The tool checks the project ID when explicit key files are supplied. ADC
    identity needs IAM for both projects; setting a project does not grant access.
-6. For local ADC: `gcloud auth application-default login`. This is separate from
-   `gcloud auth login`. If ADC cannot be used, supply `--source-key` / `--target-key`
-   on every relevant command. Never include these keys in GitHub, snapshots,
-   installers, frontend code or screenshots.
+6. For this Auth migration, prefer explicit service-account keys via
+   `--source-key` / `--target-key`. A plain `gcloud auth application-default login`
+   can work with Firestore while failing Firebase Auth. Firebase documents
+   additional requirements for gcloud user credentials, including a custom
+   Desktop OAuth client and an explicit Firebase project ID. The tool already
+   sets the project ID; credentials still need to be Auth-compatible. See
+   https://firebase.google.com/docs/admin/setup#test_with_gcloud_end_user_credentials.
+   Never include credentials in GitHub, snapshots, installers, frontend code
+   or screenshots. `firebase login` does not supply Admin SDK credentials.
 
 Do not use a live target sign-in probe with production users before Auth import:
 that can create a new Firebase UID and cause a collision. Test with a dedicated
@@ -165,3 +170,38 @@ After target writes, **do not simply point clients back**: freeze both databases
 back up the target, reconcile newer manifests/game/settings with the source, and
 validate file references before reopening source writes. This tool deliberately
 has no destructive rollback, source deletion or automatic reverse-copy command.
+
+
+## Export fails with `auth/internal-error`
+
+This generic SDK error alone does not prove which setting failed. Common causes
+include gcloud user ADC restrictions/quota configuration, disabled Identity
+Toolkit API, insufficient IAM or uninitialized Firebase Authentication.
+
+For a quick retry, get a service-account JSON belonging to **apps-491909** from
+Firebase Console → Project settings → Service accounts → Generate new private key.
+Store it outside the repository. Use its **actual local path** (not a sample path):
+
+```sh
+node security/migrate-firebase.mjs export --snapshot .migration/rehearsal.json --source-key /actual/path/to/source-service-account.json
+```
+
+The source key's `project_id` must be `apps-491909`. A key from `app-sync-save`
+is only for subsequent `auth`, `data` and `verify` commands via `--target-key`.
+`FIREBASE_WEB_API_KEY` is client configuration and cannot replace an Admin SDK key.
+Export has no target writes. Do not freeze the source just to diagnose this error.
+If the snapshot already exists, use a new filename; never overwrite a final backup.
+
+The diagnostic now includes safe `stage`, `project`, `reason` and `hint` fields.
+It classifies known ADC, API and IAM failures without echoing raw SDK response
+bodies, tokens, account emails or private key paths. An unclassified error
+remains unclassified rather than being guessed to be ADC. Export checks a
+single source Auth page before scanning Firestore so broken credentials fail
+before consuming the full database's read quota.
+
+If keys are unavailable, follow Firebase's documented custom Desktop OAuth ADC
+setup above using an operator account with access to both projects. Review ADC
+quota project configuration as well:
+https://cloud.google.com/docs/authentication/troubleshoot-adc.
+Changing the gcloud active project or logging into the Firebase CLI alone does
+not fix unsupported Auth ADC credentials.

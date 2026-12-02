@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { initializeApp, applicationDefault, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { SOURCE, TARGET, ROOTS, prefix, canonical, validateSnapshot, planDocuments, encodeName, scanDatabase, importRecord } from './migration-core.mjs';
+import { migrationDiagnostic } from './migration-diagnostics.mjs';
+import { SOURCE, TARGET, prefix, canonical, validateSnapshot, planDocuments, encodeName, scanDatabase, importRecord } from './migration-core.mjs';
 
 const {values:args, positionals:[command]} = parseArgs({allowPositionals:true, options:{
   snapshot:{type:'string',default:'.migration/rehearsal.json'},
@@ -16,6 +17,7 @@ const {values:args, positionals:[command]} = parseArgs({allowPositionals:true, o
 if (!['export','auth','data','verify'].includes(command)) throw Error('Usage: node security/migrate-firebase.mjs export|auth|data|verify --snapshot PATH [--source-key PATH] [--target-key PATH] [--source-frozen] [--write]');
 if (args.write && !['auth','data'].includes(command)) throw Error('--write is only valid for auth/data');
 const apps = new Map();
+let context = {stage: 'startup'};
 async function connection(t) {
   if (!apps.has(t.project)) {
     const path = args[t === SOURCE ? 'source-key' : 'target-key'];
@@ -65,32 +67,43 @@ async function authPlan(snapshot) {
 }
 try {
   if (command === 'export') {
-    const scanned = await scanDatabase(SOURCE, request);
+    // Fail Auth/ADC setup before spending Firestore read quota on a full scan.
+    context = {stage: 'source-auth-preflight', project: SOURCE.project};
     const auth = getAuth(await connection(SOURCE));
+    await auth.listUsers(1);
+    context = {stage: 'source-firestore-scan', project: SOURCE.project};
+    const scanned = await scanDatabase(SOURCE, request);
+    context = {stage: 'source-auth-export', project: SOURCE.project};
     const users=[];
     for (const id of scanned.googleIds) users.push(importRecord(await auth.getUserByProviderUid('google.com',id),id));
     const snapshot={version:1,source:SOURCE,target:TARGET,createdAt:new Date().toISOString(),sourceFrozenAcknowledged:args['source-frozen'],...scanned,users};
     validateSnapshot(snapshot);
+    context = {stage: 'snapshot-write', project: SOURCE.project};
     await mkdir(dirname(args.snapshot),{recursive:true,mode:0o700});
     // Exclusive creation prevents accidental replacement of a final backup.
     await writeFile(args.snapshot, JSON.stringify({...snapshot,sha256:digest(snapshot)},null,2)+'\n', {flag:'wx',mode:0o600});
     console.log(JSON.stringify({command,source:SOURCE,target:TARGET,documents:scanned.documents.length,users:users.length,sourceFrozenAcknowledged:args['source-frozen'],snapshot:args.snapshot}));
   } else {
+    context = {stage: 'snapshot-read', project: TARGET.project};
     const snapshot = await load();
     if (args.write && (!snapshot.sourceFrozenAcknowledged || !args['source-frozen'])) throw Error('Final writes require a frozen-source snapshot AND --source-frozen; see docs/firebase-migration.md');
+    context = {stage: 'target-auth-preflight', project: TARGET.project};
     const {auth,missing} = await authPlan(snapshot);
     if (command === 'auth') {
+      context = {stage: 'target-auth-import', project: TARGET.project};
       if (args.write) for (let i=0;i<missing.length;i+=100) {
         const result = await auth.importUsers(missing.slice(i,i+100));
         if (result.failureCount) throw Error('Auth import partially failed; rerun dry-run to inspect remaining accounts');
       }
       console.log(JSON.stringify({command,write:args.write,users:snapshot.users.length,missing:missing.length}));
     } else {
+      context = {stage: 'target-firestore-scan', project: TARGET.project};
       const {documents} = await scanDatabase(TARGET, request);
       const pending = planDocuments(snapshot,documents);
       if (command === 'verify' && (pending.length || missing.length)) throw Error('Verification failed: destination documents or accounts are missing');
       if (args.write && missing.length) throw Error('Import Auth before writing Firestore');
       if (args.write) {
+        context = {stage: 'target-firestore-import', project: TARGET.project};
         for (const doc of pending) {
           // Create-only precondition also protects against races after preflight.
           await request(TARGET,`${encodeName(prefix(TARGET))}:commit`,'POST',{writes:[{update:{name:`${prefix(TARGET)}/${doc.path}`,fields:doc.fields},currentDocument:{exists:false}}]});
@@ -100,7 +113,8 @@ try {
     }
   }
 } catch(error) {
-  // Deliberately do not log SDK messages, token bodies, emails or credential paths.
-  console.error(`Migration stopped (${error.code || 'validation-or-network-error'}). ${error.code ? 'Check credentials, IAM, APIs and project IDs.' : error.message} See docs/firebase-migration.md.`);
+  const diagnostic = migrationDiagnostic(error, context);
+  console.error(`Migration stopped (${diagnostic.code}).`);
+  console.error(JSON.stringify(diagnostic));
   process.exitCode=1;
 }
