@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { initializeApp, applicationDefault, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { auditOwners } from './migration-audit.mjs';
 import { migrationDiagnostic } from './migration-diagnostics.mjs';
 import { SOURCE, TARGET, prefix, canonical, validateSnapshot, planDocuments, encodeName, scanDatabase, importRecord } from './migration-core.mjs';
 
@@ -14,7 +15,7 @@ const {values:args, positionals:[command]} = parseArgs({allowPositionals:true, o
   'source-key':{type:'string'}, 'target-key':{type:'string'},
   'source-frozen':{type:'boolean',default:false}, write:{type:'boolean',default:false},
 }});
-if (!['export','auth','data','verify'].includes(command)) throw Error('Usage: node security/migrate-firebase.mjs export|auth|data|verify --snapshot PATH [--source-key PATH] [--target-key PATH] [--source-frozen] [--write]');
+if (!['audit','export','auth','data','verify'].includes(command)) throw Error('Usage: node security/migrate-firebase.mjs audit|export|auth|data|verify --snapshot PATH [--source-key PATH] [--target-key PATH] [--source-frozen] [--write]');
 if (args.write && !['auth','data'].includes(command)) throw Error('--write is only valid for auth/data');
 const apps = new Map();
 let context = {stage: 'startup'};
@@ -66,23 +67,30 @@ async function authPlan(snapshot) {
   return {auth,missing};
 }
 try {
-  if (command === 'export') {
+  if (command === 'export' || command === 'audit') {
     // Fail Auth/ADC setup before spending Firestore read quota on a full scan.
     context = {stage: 'source-auth-preflight', project: SOURCE.project};
     const auth = getAuth(await connection(SOURCE));
     await auth.listUsers(1);
     context = {stage: 'source-firestore-scan', project: SOURCE.project};
     const scanned = await scanDatabase(SOURCE, request);
-    context = {stage: 'source-auth-export', project: SOURCE.project};
-    const users=[];
-    for (const id of scanned.googleIds) users.push(importRecord(await auth.getUserByProviderUid('google.com',id),id));
-    const snapshot={version:1,source:SOURCE,target:TARGET,createdAt:new Date().toISOString(),sourceFrozenAcknowledged:args['source-frozen'],...scanned,users};
-    validateSnapshot(snapshot);
-    context = {stage: 'snapshot-write', project: SOURCE.project};
-    await mkdir(dirname(args.snapshot),{recursive:true,mode:0o700});
-    // Exclusive creation prevents accidental replacement of a final backup.
-    await writeFile(args.snapshot, JSON.stringify({...snapshot,sha256:digest(snapshot)},null,2)+'\n', {flag:'wx',mode:0o600});
-    console.log(JSON.stringify({command,source:SOURCE,target:TARGET,documents:scanned.documents.length,users:users.length,sourceFrozenAcknowledged:args['source-frozen'],snapshot:args.snapshot}));
+    if (command === 'audit') {
+      context = {stage: 'source-auth-audit', project: SOURCE.project};
+      const report = await auditOwners(scanned, auth);
+      console.log(JSON.stringify(report,null,2));
+      if (!report.readyToExport) process.exitCode=2;
+    } else {
+      context = {stage: 'source-auth-export', project: SOURCE.project};
+      const users=[];
+      for (const id of scanned.googleIds) users.push(importRecord(await auth.getUserByProviderUid('google.com',id),id));
+      const snapshot={version:1,source:SOURCE,target:TARGET,createdAt:new Date().toISOString(),sourceFrozenAcknowledged:args['source-frozen'],...scanned,users};
+      validateSnapshot(snapshot);
+      context = {stage: 'snapshot-write', project: SOURCE.project};
+      await mkdir(dirname(args.snapshot),{recursive:true,mode:0o700});
+      // Exclusive creation prevents accidental replacement of a final backup.
+      await writeFile(args.snapshot, JSON.stringify({...snapshot,sha256:digest(snapshot)},null,2)+'\n', {flag:'wx',mode:0o600});
+      console.log(JSON.stringify({command,source:SOURCE,target:TARGET,documents:scanned.documents.length,users:users.length,sourceFrozenAcknowledged:args['source-frozen'],snapshot:args.snapshot}));
+    }
   } else {
     context = {stage: 'snapshot-read', project: TARGET.project};
     const snapshot = await load();
