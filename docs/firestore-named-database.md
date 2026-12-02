@@ -1,5 +1,11 @@
 # Moving Firestore to a named database
 
+**Historical procedure.** The current target is `app-sync-save/(default)` on
+Spark, configured in `firebase.json`. Follow [Firebase-only migration](firebase-migration.md)
+for this move; do not delete any database in the shared source project.
+The named-database steps below describe the earlier migration and require
+a separately reviewed Rules configuration if reused.
+
 Firestore cannot rename a database, including `(default)`. To use a different
 name you create a new database, copy the data, and build the app against it.
 
@@ -9,7 +15,8 @@ The app reads the database id at **build time** from `FIRESTORE_DATABASE_ID`
 4-63 lowercase letters, digits or hyphens, start with a letter and not end with a
 hyphen; the app refuses to start Firebase calls with an invalid id.
 
-The examples use `savegame` and `PROJECT` for your `GOOGLE_CLOUD_PROJECT_ID`.
+The historical examples use `savegame` and `PROJECT` for the Firebase project
+(now selected by `FIREBASE_PROJECT_ID`, with a legacy `GOOGLE_CLOUD_PROJECT_ID` fallback).
 
 ## Cost: read this first
 
@@ -74,7 +81,9 @@ gcloud firestore databases create --database=savegame --location=LOCATION --type
 
 ### 5. Deploy the security rules to it
 
-`firebase.json` lists rules for `savegame` (this repo went with Path B):
+The earlier configuration listed rules for `savegame`. The current `firebase.json`
+only targets `(default)`; the historical command below requires adding an explicit
+`savegame` entry pointing to `security/firestore.rules` in a separate reviewed config:
 
 ```bash
 npm ci --prefix security

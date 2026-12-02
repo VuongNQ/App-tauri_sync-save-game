@@ -5,10 +5,12 @@ use crate::{
 use serde::Deserialize;
 use tauri::AppHandle;
 
-pub const PROJECT_ID: &str = match option_env!("GOOGLE_CLOUD_PROJECT_ID") {
-    Some(v) => v,
-    None => "",
-};
+// Firebase can move independently of the Google OAuth / Drive project.
+// Keep the legacy variable only for builds that have not opted into migration.
+pub const PROJECT_ID: &str = crate::firebase_config::project_id(
+    option_env!("FIREBASE_PROJECT_ID"),
+    option_env!("GOOGLE_CLOUD_PROJECT_ID"),
+);
 /// Firestore database id. Unset or empty keeps the project's `(default)`
 /// database so existing builds and data are unchanged.
 pub const DATABASE_ID: &str = match option_env!("FIRESTORE_DATABASE_ID") {
@@ -22,7 +24,7 @@ const API_KEY: &str = match option_env!("FIREBASE_WEB_API_KEY") {
 
 pub fn ensure_config() -> Result<(), String> {
     if PROJECT_ID.is_empty() || API_KEY.is_empty() {
-        return Err("Firebase account security is not configured. Set GOOGLE_CLOUD_PROJECT_ID and FIREBASE_WEB_API_KEY for this app's Firebase project before building.".into());
+        return Err("Firebase account security is not configured. Set FIREBASE_PROJECT_ID (or legacy GOOGLE_CLOUD_PROJECT_ID) and FIREBASE_WEB_API_KEY for this app's Firebase project before building.".into());
     }
     if !is_valid_database_id(DATABASE_ID) {
         return Err("FIRESTORE_DATABASE_ID is invalid. Use (default) or 4-63 lowercase letters, digits and hyphens, starting with a letter.".into());

@@ -24,3 +24,7 @@ dist-ssr
 *.sw?
 .env
 .env.local
+
+# Private Firebase migration snapshots and service-account credentials
+.migration/
+*-firebase-adminsdk-*.json

@@ -3,6 +3,7 @@ mod devices;
 mod drive_mgmt;
 mod firestore;
 mod firebase_auth;
+mod firebase_config;
 mod firestore_http;
 mod auth_identity;
 mod secret_store;
