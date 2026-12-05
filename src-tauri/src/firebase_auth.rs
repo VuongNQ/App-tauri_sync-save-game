@@ -47,6 +47,26 @@ pub fn is_valid_database_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
+/// `": CODE : detail"` from a Google Identity Toolkit / Secure Token error
+/// body, or empty. Only the server's `error.message` is used (never request
+/// data or tokens), capped so a long message cannot flood the UI.
+fn firebase_error_detail(body: &str) -> String {
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let message: String = message
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect();
+    if message.trim().is_empty() {
+        String::new()
+    } else {
+        format!(": {}", message.trim())
+    }
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -72,10 +92,12 @@ pub fn exchange_google_token(
         .content_type("application/json")
         .send(body.to_string().as_bytes())
         .map_err(|_| "Firebase sign-in could not connect; existing credentials were retained")?;
-    if response.status().as_u16() != 200 {
+    let status = response.status().as_u16();
+    if status != 200 {
+        let body = response.into_body().read_to_string().unwrap_or_default();
         return Err(format!(
-            "Firebase sign-in failed (HTTP {}). Check Google provider and project configuration.",
-            response.status().as_u16()
+            "Firebase sign-in failed (HTTP {status}{}). Check Google provider and project configuration.",
+            firebase_error_detail(&body)
         ));
     }
     #[derive(Deserialize)]
@@ -147,7 +169,7 @@ pub fn get_id_token(app: &AppHandle, force_refresh: bool) -> Result<String, Stri
         );
         let (status, body) = http_client::post_form_unauthenticated(&url, &form)?;
         if status != 200 {
-            return Err(format!("Firebase session refresh failed (HTTP {status}). Reconnect Google if the session was revoked."));
+            return Err(format!("Firebase session refresh failed (HTTP {status}{}). Reconnect Google if the session was revoked.", firebase_error_detail(&body)));
         }
         let data: Refresh =
             serde_json::from_str(&body).map_err(|_| "Invalid Firebase refresh response")?;
@@ -193,5 +215,29 @@ mod database_id_tests {
             assert!(!is_valid_database_id(id), "{id} should be rejected");
         }
         assert!(!is_valid_database_id(&"a".repeat(64)));
+    }
+}
+
+#[cfg(test)]
+mod error_detail_tests {
+    use super::firebase_error_detail;
+
+    #[test]
+    fn extracts_identity_toolkit_message() {
+        let body = r#"{"error":{"code":400,"message":"INVALID_IDP_RESPONSE : audience not allowed","status":"INVALID_ARGUMENT"}}"#;
+        assert_eq!(firebase_error_detail(body), ": INVALID_IDP_RESPONSE : audience not allowed");
+    }
+
+    #[test]
+    fn ignores_unparseable_or_empty_bodies() {
+        assert_eq!(firebase_error_detail(""), "");
+        assert_eq!(firebase_error_detail("<html>bad gateway</html>"), "");
+        assert_eq!(firebase_error_detail(r#"{"error":{}}"#), "");
+    }
+
+    #[test]
+    fn caps_long_messages() {
+        let body = format!(r#"{{"error":{{"message":"{}"}}}}"#, "x".repeat(1000));
+        assert_eq!(firebase_error_detail(&body).len(), 302);
     }
 }
