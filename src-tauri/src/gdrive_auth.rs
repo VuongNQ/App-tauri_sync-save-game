@@ -154,7 +154,7 @@ pub fn save_tokens_from_plugin(
     if info.id.is_empty() || !info.id.bytes().all(|b| b.is_ascii_digit()) {
         return Err("Google returned an invalid account identity".into());
     }
-    let firebase = crate::firebase_auth::exchange_google_token(&payload.access_token, &info.id)?;
+    let firebase = crate::firebase_auth::exchange_google_token(&payload.access_token, payload.id_token.as_deref(), &info.id)?;
     let _lock = TOKEN_LOCK
         .lock()
         .map_err(|_| "Credential store unavailable")?;

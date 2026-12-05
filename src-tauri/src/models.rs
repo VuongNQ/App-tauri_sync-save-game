@@ -160,6 +160,12 @@ pub struct FirebaseTokens {
 #[serde(rename_all = "camelCase")]
 pub struct SaveTokensPayload {
     pub access_token: String,
+    /// Google OpenID ID token from the same sign-in. Firebase accepts it from an
+    /// OAuth client in another Google Cloud project when that client ID is on
+    /// the provider's safelist; an access token is only accepted from a client
+    /// in the Firebase project itself.
+    #[serde(default)]
+    pub id_token: Option<String>,
     pub refresh_token: Option<String>,
     pub expires_at: Option<u64>,
 }

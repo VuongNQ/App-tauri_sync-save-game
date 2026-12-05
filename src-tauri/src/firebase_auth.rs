@@ -74,13 +74,25 @@ fn now() -> u64 {
         .as_secs()
 }
 
+/// Google credential handed to Firebase `signInWithIdp`. Prefer the ID token:
+/// the desktop OAuth client lives in a different Google Cloud project than the
+/// Firebase project, and Firebase rejects access tokens from such clients with
+/// `INVALID_IDP_RESPONSE: access_token audience is not for this project`.
+fn idp_post_body(access_token: &str, id_token: Option<&str>) -> String {
+    match id_token.filter(|t| !t.is_empty()) {
+        Some(id_token) => format!("id_token={}&providerId=google.com", urlencoding::encode(id_token)),
+        None => format!("access_token={}&providerId=google.com", urlencoding::encode(access_token)),
+    }
+}
+
 pub fn exchange_google_token(
     google_token: &str,
+    google_id_token: Option<&str>,
     google_id: &str,
 ) -> Result<FirebaseTokens, String> {
     ensure_config()?;
     let body = serde_json::json!({
-        "postBody": format!("access_token={}&providerId=google.com",urlencoding::encode(google_token)),
+        "postBody": idp_post_body(google_token, google_id_token),
         "requestUri": "http://localhost", "returnSecureToken": true,
     });
     let url = format!(
@@ -96,8 +108,13 @@ pub fn exchange_google_token(
     if status != 200 {
         let body = response.into_body().read_to_string().unwrap_or_default();
         return Err(format!(
-            "Firebase sign-in failed (HTTP {status}{}). Check Google provider and project configuration.",
-            firebase_error_detail(&body)
+            "Firebase sign-in failed (HTTP {status}{}). {}",
+            firebase_error_detail(&body),
+            if google_id_token.is_some() {
+                "Check Google provider and project configuration."
+            } else {
+                "Reconnect Google to sign in again."
+            }
         ));
     }
     #[derive(Deserialize)]
@@ -192,7 +209,9 @@ pub fn get_id_token(app: &AppHandle, force_refresh: bool) -> Result<String, Stri
         // Lazy upgrade: retain the existing Google ID namespace and Drive links.
         let token = gdrive_auth::get_access_token_locked(app)?;
         session = gdrive_auth::load_tokens(app)?.ok_or("Not authenticated")?;
-        session.firebase = Some(exchange_google_token(&token, &session.user_id)?);
+        // No ID token is kept after sign-in; if Firebase refuses the access
+        // token the error asks the user to reconnect Google.
+        session.firebase = Some(exchange_google_token(&token, None, &session.user_id)?);
     }
     gdrive_auth::save_tokens(app, &session)?;
     Ok(session.firebase.ok_or("Missing Firebase session")?.id_token)
@@ -239,5 +258,21 @@ mod error_detail_tests {
     fn caps_long_messages() {
         let body = format!(r#"{{"error":{{"message":"{}"}}}}"#, "x".repeat(1000));
         assert_eq!(firebase_error_detail(&body).len(), 302);
+    }
+}
+
+#[cfg(test)]
+mod idp_body_tests {
+    use super::idp_post_body;
+
+    #[test]
+    fn prefers_id_token() {
+        assert_eq!(idp_post_body("ya29.a", Some("eyJ.b")), "id_token=eyJ.b&providerId=google.com");
+    }
+
+    #[test]
+    fn falls_back_to_access_token() {
+        assert_eq!(idp_post_body("ya29.a", None), "access_token=ya29.a&providerId=google.com");
+        assert_eq!(idp_post_body("ya29.a", Some("")), "access_token=ya29.a&providerId=google.com");
     }
 }

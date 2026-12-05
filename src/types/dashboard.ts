@@ -77,6 +77,8 @@ export interface AuthStatus {
 
 export interface SaveTokensPayload {
   accessToken: string;
+  /** Google ID token; Firebase needs it because the OAuth client is in another project. */
+  idToken: string | null;
   refreshToken: string | null;
   expiresAt: number | null;
 }

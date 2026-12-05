@@ -88,6 +88,7 @@ export function useLoginMutation() {
       // 3. Send tokens to Rust backend for persistence
       return saveAuthTokens({
         accessToken: tokenResponse.accessToken,
+        idToken: tokenResponse.idToken ?? null,
         refreshToken: tokenResponse.refreshToken ?? null,
         expiresAt: tokenResponse.expiresAt ?? null,
       });
